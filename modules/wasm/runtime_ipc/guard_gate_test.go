@@ -12,9 +12,13 @@ import (
 	wasm_types "vsc-node/modules/wasm/types"
 )
 
-// guardCtx turns the 0.19.0 admission guard on or off. Only
-// WasmAdmissionGuardActive is implemented: every case below ends before the
-// module runs, so no other context method is reached.
+// guardCtx turns the 0.19.0 admission guard on or off. Only the gates the
+// runtime itself reads are implemented: every case below ends before the module
+// runs, so no context method a host call would reach is needed.
+//
+// BlsVerifyG1Active is one the runtime reads: hostSurface builds the import
+// table from it on every execution that gets past the guard (consensus
+// 0.21.0). Left to the nil embedded interface it panics.
 type guardCtx struct {
 	wasm_context.ExecContextValue
 	on bool
@@ -22,6 +26,7 @@ type guardCtx struct {
 
 func (c guardCtx) WasmAdmissionGuardActive() bool { return c.on }
 func (c guardCtx) TxComputeBudgetActive() bool    { return false }
+func (c guardCtx) BlsVerifyG1Active() bool        { return false }
 
 func execWithGuard(code []byte, on bool) wasm_types.WasmResultStruct {
 	w := New()

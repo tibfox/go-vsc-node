@@ -220,7 +220,16 @@ var SdkNamespaces = map[string]map[string]sdkFunc{
 			}
 
 			// Use sdkNamespacesRef (set in init()) to avoid an init cycle.
-			if ns, method, hasDot := strings.Cut(callArg, "."); hasDot {
+			//
+			// A name the execution's consensus version does not have is not
+			// resolved here either, so it falls through to the same
+			// INVALID_CALL an older binary returns for a name it does not
+			// know. Without this the dispatcher would reach a gated function
+			// and answer ARITY_MISMATCH (it only dispatches 1-argument
+			// functions) where the older binary answers INVALID_CALL: a
+			// different contract output for the same call, which is the
+			// divergence the gate exists to prevent.
+			if ns, method, hasDot := strings.Cut(callArg, "."); hasDot && FuncAvailable(callArg, ctx) {
 				if methods, ok2 := (*sdkNamespacesRef)[ns]; ok2 {
 					if f, ok3 := methods[method]; ok3 {
 						fn, ok4 := f.(func(context.Context, any) SdkResult)
@@ -777,7 +786,120 @@ var SdkNamespaces = map[string]map[string]sdkFunc{
 			}
 			return result.Ok(SdkResultStruct{Result: "true", Gas: sp1Gas})
 		},
+		// bls_verify_g1 checks a BLS12-381 signature in the scheme drand's
+		// Quicknet beacon uses, bls-unchained-g1-rfc9380: the signature is a
+		// compressed G1 point (48 bytes), the public key a compressed G2 point
+		// (96 bytes), and the domain is fixed to the RFC 9380 NUL suite inside
+		// the function. All three arguments are hex.
+		//
+		//   pubkey: 96-byte compressed G2 point (192 hex chars)
+		//   msg:    the message as signed — for a drand round, SHA-256 of the
+		//           round number in 8 big-endian bytes (32 bytes)
+		//   sig:    48-byte compressed G1 point (96 hex chars)
+		//
+		// Returns the deterministic "true" or "false". A well-formed signature
+		// that does not match is "false", not an error; an error means the
+		// input is not readable as points (wrong length, non-canonical
+		// encoding, off-curve, outside the prime-order subgroup, or the
+		// identity point).
+		//
+		// AVAILABLE ONLY FROM CONSENSUS 0.21.0. Below the line the name is not
+		// in the import table and system.call does not resolve it, so a node
+		// running this code offers the 0.20.0 surface exactly
+		// (consensusversion.BlsVerifyG1Active).
+		"bls_verify_g1": func(ctx context.Context, arg1 any, arg2 any, arg3 any) SdkResult {
+			pubkeyHex, ok := arg1.(string)
+			if !ok {
+				return ErrInvalidArgument
+			}
+			msgHex, ok := arg2.(string)
+			if !ok {
+				return ErrInvalidArgument
+			}
+			sigHex, ok := arg3.(string)
+			if !ok {
+				return ErrInvalidArgument
+			}
+			// Belt and braces: both ways into this function (the import table
+			// and system.call) are filtered by the same gate, so below 0.21.0
+			// this is unreachable. It fails closed rather than verifying if a
+			// third dispatch path is ever added without consulting the gate.
+			if !FuncAvailable("crypto.bls_verify_g1", ctx) {
+				return result.Err[SdkResultStruct](
+					errors.Join(fmt.Errorf(contracts.SDK_ERROR), fmt.Errorf("INVALID_CALL")),
+				)
+			}
+			pubkey, err := hexDecode(pubkeyHex)
+			if err != nil {
+				return result.Err[SdkResultStruct](
+					errors.Join(fmt.Errorf(contracts.SDK_ERROR), fmt.Errorf("invalid pubkey hex")),
+				)
+			}
+			msg, err := hexDecode(msgHex)
+			if err != nil {
+				return result.Err[SdkResultStruct](
+					errors.Join(fmt.Errorf(contracts.SDK_ERROR), fmt.Errorf("invalid msg hex")),
+				)
+			}
+			sig, err := hexDecode(sigHex)
+			if err != nil {
+				return result.Err[SdkResultStruct](
+					errors.Join(fmt.Errorf(contracts.SDK_ERROR), fmt.Errorf("invalid sig hex")),
+				)
+			}
+			// Charged before the result is known: a failing verify costs the
+			// same as a passing one, since the pairing has already run.
+			gas := blsVerifyG1BaseGas + uint(len(msg))*blsG1GasPerMsgByte
+			verified, err := BlsVerifyG1(pubkey, msg, sig)
+			if err != nil {
+				return result.Err[SdkResultStruct](
+					errors.Join(fmt.Errorf(contracts.SDK_ERROR), err),
+				)
+			}
+			outResult := "false"
+			if verified {
+				outResult = "true"
+			}
+			return result.Ok(SdkResultStruct{Result: outResult, Gas: gas})
+		},
 	},
+}
+
+// gatedSdkFuncs lists the host functions a consensus version introduced, by
+// their full "namespace.method" name, with the predicate that reports whether
+// the execution's chain-active version has them.
+//
+// A host function cannot be added ungated. The import table a contract links
+// against is built from SdkNamespaces, so a contract that imports a name an
+// older node does not have fails at WasmEdge INSTANTIATION rather than getting
+// an error it can handle: the upgraded node runs the contract, the
+// non-upgraded one refuses to load it, and the two write different contract
+// outputs for the same block. Both ways in consult this table — the import
+// table (modules/wasm/runtime_ipc/wasm.go hostSurface) and the system.call
+// dispatcher — so below the line the surface is byte-identical to the previous
+// release's.
+var gatedSdkFuncs = map[string]func(wasm_context.ExecContextValue) bool{
+	"crypto.bls_verify_g1": func(e wasm_context.ExecContextValue) bool { return e.BlsVerifyG1Active() },
+}
+
+// FuncAvailable reports whether the host function name is part of the surface
+// this execution links against. Every name that is not gated is always
+// available.
+//
+// It FAILS CLOSED on a context without an execution context: a gated function
+// is withheld rather than offered, so a path that forgot to carry the gate
+// gives the old surface (which every node agrees on) instead of a new one only
+// some nodes have.
+func FuncAvailable(name string, ctx context.Context) bool {
+	gate, gated := gatedSdkFuncs[name]
+	if !gated {
+		return true
+	}
+	eCtx, ok := ctx.Value(wasm_context.WasmExecCtxKey).(wasm_context.ExecContextValue)
+	if !ok || eCtx == nil {
+		return false
+	}
+	return gate(eCtx)
 }
 
 // ephemGas is the price of one ephem_db host call moving n bytes: per byte,
@@ -815,6 +937,25 @@ const (
 	// measured per-call time.
 	sp1VerifyBaseGas   = params.CYCLE_GAS_PER_RC * 200
 	sp1GasPerInputByte = params.CYCLE_GAS_PER_RC / 256
+
+	// bls_verify_g1 decompresses a G2 point (a subgroup check, which is a
+	// scalar multiplication), decompresses a G1 point, hashes the message to
+	// G1, and runs a two-pair pairing with one final exponentiation. The fixed
+	// part dominates and is what the base pays for; the hash-to-curve step is
+	// linear in the message, which the per-byte part pays for (audit M23 on
+	// feat/dash-is-login: a flat charge under-prices a long message).
+	//
+	// The base is set from measured time against the anchor already on this
+	// surface. On an EPYC-Genoa core, Sp1VerifyGroth16 over the repository's
+	// own proof fixture runs in ~2.18 ms and is priced at 200 RC; one
+	// bls_verify_g1 over a 32-byte message runs in ~1.9-2.1 ms. The work is
+	// the same size, so the price is the same, and a contract cannot buy
+	// pairing time more cheaply through the newer of the two functions. A
+	// nominal 5 RC (what the unmerged dash branch charged) would have sold the
+	// same ~2 ms for 1/40th of what the SP1 check costs, and the 10,000 RC free
+	// tier would have funded ~1,400 pairings per account.
+	blsVerifyG1BaseGas = params.CYCLE_GAS_PER_RC * 200
+	blsG1GasPerMsgByte = params.CYCLE_GAS_PER_RC / 256
 )
 
 // rlpMaxDecodeDepth bounds recursion to prevent stack exhaustion. Ethereum

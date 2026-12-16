@@ -157,6 +157,10 @@ type ExecContextValue interface {
 	// WasmAdmissionGuardActive reports whether a contract module must pass
 	// modules/wasm/guard before WasmEdge loads it (consensus 0.19.0, row 5c).
 	WasmAdmissionGuardActive() bool
+	// BlsVerifyG1Active reports whether the host surface this execution links
+	// against includes crypto.bls_verify_g1 (consensus 0.21.0). It gates the
+	// import table itself, not the behaviour of a call.
+	BlsVerifyG1Active() bool
 	// TxComputeBudgetActive reports whether this call tree shares one
 	// instruction budget (consensus 0.19.0, row 4).
 	TxComputeBudgetActive() bool

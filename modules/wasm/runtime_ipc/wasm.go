@@ -325,6 +325,35 @@ func allocString(
 	})
 }
 
+// hostSurface is the "sdk" import table this execution links against: every
+// host function, less the ones whose consensus version is not yet in force.
+//
+// This is the whole of the fix for the hazard a new host function carries. The
+// table is what WasmEdge resolves a module's imports against, and a module that
+// imports a name the table does not have fails to INSTANTIATE — it does not
+// reach the contract as an error. So a node that simply had one more function
+// than its peers would run a contract they refuse to load, and the two would
+// write different outputs for the same block; the signer re-derives the block
+// CID independently, finds it does not match, and production stops. Filtering
+// here means a node carrying this code presents exactly its predecessor's
+// surface until the chain floor reaches the new version, so a module that
+// imports the new name fails identically on every node, with the same WasmEdge
+// error text, until the whole fleet has it.
+//
+// Fails closed without an execution context: an execution that cannot say which
+// consensus version it runs at gets the surface every node agrees on.
+func hostSurface(ctx context.Context) []sdkTypes.SdkType {
+	all := sdkTypes.SdkTypes
+	out := make([]sdkTypes.SdkType, 0, len(all))
+	for _, f := range all {
+		if !sdk.FuncAvailable(f.Name, ctx) {
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
 func registerImportV2(
 	ctx context.Context,
 	runtime wasm_runtime.Runtime,
@@ -605,7 +634,7 @@ func (w *Wasm) Execute(
 
 	//Register imports
 	mods := make([]*wasmedge.Module, 0)
-	mods = append(mods, registerImportV2(ctx, runtime, vm, &gas, "sdk", sdkTypes.SdkTypes, retChan, importGm))
+	mods = append(mods, registerImportV2(ctx, runtime, vm, &gas, "sdk", hostSurface(ctx), retChan, importGm))
 	mods = append(mods, registerImportV2(ctx, runtime, vm, &gas, "env", []sdkTypes.SdkType{
 		{
 			Name: "abort",

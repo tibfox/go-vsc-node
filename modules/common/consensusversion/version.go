@@ -218,9 +218,20 @@ import (
 //     in feature_gates.go). A new line because 0.19.0 is already active on
 //     testnet; mainnet raises its floor from 0.18.0 straight to 0.20.0. Inert
 //     until 0.20.0 is chain-active.
+//   - 0.21.0 (consensusversion.V0_21_0): the crypto.bls_verify_g1 host function
+//     (BlsVerifyG1Active). A NEW HOST FUNCTION is consensus in a way a pricing
+//     or validation rule is not: the import table a contract links against is
+//     whatever the binary carries, so a contract importing a function an older
+//     node lacks does not get an error from it — the module fails to
+//     INSTANTIATE, and the two sides write different contract outputs for the
+//     same block. The gate therefore removes the function from the import table
+//     below the line (modules/wasm/runtime_ipc/wasm.go hostSurface) and hides
+//     it from the system.call dispatcher (modules/wasm/sdk FuncAvailable), so a
+//     node running this code is byte-identical to a 0.20.0 node until 0.21.0 is
+//     chain-active. A new line because 0.20.0 is already in testnet rounds.
 const (
 	currentMajor        uint64 = 0
-	currentConsensus    uint64 = 20
+	currentConsensus    uint64 = 21
 	currentNonConsensus uint64 = 0
 )
 

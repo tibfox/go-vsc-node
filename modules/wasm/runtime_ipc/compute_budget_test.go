@@ -11,8 +11,14 @@ import (
 )
 
 // budgetCtx is a call tree's compute budget (consensus 0.19.0, row 4) as the
-// runtime sees it. The contract below makes no host calls, so no other context
-// method is reached.
+// runtime sees it. The contract below makes no host calls, so no context method
+// a host call would reach is implemented.
+//
+// A HOST-SURFACE GATE IS DIFFERENT: hostSurface builds the import table from
+// the gates on EVERY execution, before the module runs, so a gate that decides
+// which functions exist is reached even by a contract that calls none of them.
+// Leaving BlsVerifyG1Active to the nil embedded interface panicked the runtime
+// here (consensus 0.21.0). Every fake that reaches Execute must answer it.
 type budgetCtx struct {
 	wasm_context.ExecContextValue
 	active bool
@@ -24,6 +30,7 @@ func (c *budgetCtx) WasmAdmissionGuardActive() bool { return false }
 func (c *budgetCtx) TxComputeBudgetActive() bool    { return c.active }
 func (c *budgetCtx) InstrLimit() uint               { return c.limit }
 func (c *budgetCtx) SetInstrUsage(n uint)           { c.used = n }
+func (c *budgetCtx) BlsVerifyG1Active() bool        { return false }
 
 // spinModule exports memory, alloc (returns 16) and main, which loops forever:
 // only a cost limit stops it.

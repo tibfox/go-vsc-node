@@ -1559,3 +1559,42 @@ func SlotCallBudgetActive(active Version) bool {
 func TxSelfCopyActive(active Version) bool {
 	return Version0_20_0Active(active)
 }
+
+// V0_21_0 is the 0.21.0 consensus line: the crypto.bls_verify_g1 host function.
+// A new line rather than a rule on 0.20.0 because 0.20.0 is already in testnet
+// rounds, and a rule added to a line a network is already running takes effect
+// the moment one node runs the new binary — a rolling update would split the
+// chain. Binaries announce it from the release that sets version.go
+// currentConsensus to 21; the function is inert until the chain floor reaches
+// it.
+var V0_21_0 = Version{Major: 0, Consensus: 21, NonConsensus: 0}
+
+// Version0_21_0Active reports whether the 0.21.0 line is in force given the
+// chain-active consensus version.
+func Version0_21_0Active(active Version) bool {
+	return active.MeetsConsensusMin(V0_21_0)
+}
+
+// BlsVerifyG1Active (0.21.0) reports whether contracts have the
+// crypto.bls_verify_g1 host function: a BLS12-381 signature check in the
+// drand-Quicknet scheme bls-unchained-g1-rfc9380 (signature on G1, public key
+// on G2, DST BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_NUL_).
+//
+// Unlike every other gate on this list, what this one switches is not a rule
+// applied to a contract but the HOST SURFACE the contract links against. A
+// contract that imports a function the running binary does not have fails at
+// WasmEdge instantiation, not with an error the contract can see: an upgraded
+// node would run such a contract and a non-upgraded node would refuse to load
+// it, the two would write different contract outputs for the same block, and
+// the signer's independent block-CID re-derivation would mismatch. The import
+// table is therefore built per execution and filtered by this gate
+// (modules/wasm/runtime_ipc/wasm.go hostSurface), and the system.call
+// dispatcher resolves the name only when it is active (modules/wasm/sdk
+// FuncAvailable), so below the line a node running this code offers exactly the
+// 0.20.0 surface and fails an importing module with the same WasmEdge error
+// text a 0.20.0 binary gives.
+//
+// Resolve `active` from the call's block height, as the other call gates do.
+func BlsVerifyG1Active(active Version) bool {
+	return Version0_21_0Active(active)
+}

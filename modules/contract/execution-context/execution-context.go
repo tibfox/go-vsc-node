@@ -112,6 +112,12 @@ type contractExecutionContext struct {
 	// wasmAdmissionGuard: the module passes modules/wasm/guard before WasmEdge
 	// loads it (0.19.0, row 5c).
 	wasmAdmissionGuard bool
+	// blsVerifyG1: contracts have the crypto.bls_verify_g1 host function
+	// (0.21.0). Unlike the gates above it decides what the import table
+	// CONTAINS, not how a call is priced or validated, so it must propagate
+	// into nested calls like the rest: a contract reached through
+	// contracts.call links against the same surface as its caller.
+	blsVerifyG1 bool
 	// Per-transaction compute budget (0.19.0, row 4): instrBudget is what this
 	// call tree may spend from here down, instrUsage this VM's own instruction
 	// cost so far, childInstr what its nested calls used.
@@ -367,6 +373,20 @@ func WithWasmAdmissionGuard(active bool) Option {
 // WasmAdmissionGuardActive reports whether this execution runs the admission guard.
 func (ctx *contractExecutionContext) WasmAdmissionGuardActive() bool {
 	return ctx.wasmAdmissionGuard
+}
+
+// WithBlsVerifyG1 gives contracts the crypto.bls_verify_g1 host function
+// (consensus 0.21.0, consensusversion.BlsVerifyG1Active).
+func WithBlsVerifyG1(active bool) Option {
+	return func(ctx *contractExecutionContext) { ctx.blsVerifyG1 = active }
+}
+
+// BlsVerifyG1Active reports whether this execution's host surface includes
+// crypto.bls_verify_g1. The import table is filtered by it before WasmEdge
+// instantiates the module, and the system.call dispatcher resolves the name
+// only when it is true.
+func (ctx *contractExecutionContext) BlsVerifyG1Active() bool {
+	return ctx.blsVerifyG1
 }
 
 // WithTxComputeBudget gives the call tree one instruction budget,
@@ -1049,6 +1069,11 @@ func (ctx *contractExecutionContext) ContractCall(
 				WithVaultRotationV2(ctx.vaultRotationV2Active),
 				WithKeyReshared(ctx.keyResharedActive),
 				WithSp1WorkPricing(ctx.sp1WorkPricing),
+				// The nested contract links against the same host surface as
+				// its caller: a contract that can verify a BLS signature must
+				// still be able to when it is reached through contracts.call,
+				// and one that cannot must not gain it at depth.
+				WithBlsVerifyG1(ctx.blsVerifyG1),
 				// A pool reached through the router swaps in the nested context.
 				WithBigSwapAmounts(ctx.bigSwapAmounts),
 				// A contract reached through contracts.call stores at the price

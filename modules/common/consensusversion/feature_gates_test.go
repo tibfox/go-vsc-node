@@ -221,3 +221,34 @@ func TestUnaffordableRcNotChargedActiveOnlyAtOrAboveTheLine(t *testing.T) {
 		}
 	}
 }
+
+// The 0.21.0 line, and the host-surface gate on it. A gate that answered true
+// below its line would hand some nodes a function their peers do not have.
+func TestBlsVerifyG1Gate(t *testing.T) {
+	for _, active := range []Version{
+		{Major: 0, Consensus: 0},
+		{Major: 0, Consensus: 19},
+		{Major: 0, Consensus: 20, NonConsensus: 99},
+	} {
+		if BlsVerifyG1Active(active) {
+			t.Errorf("%v: crypto.bls_verify_g1 is active below 0.21.0", active)
+		}
+	}
+	for _, active := range []Version{
+		{Major: 0, Consensus: 21},
+		{Major: 0, Consensus: 21, NonConsensus: 3},
+		{Major: 0, Consensus: 22},
+	} {
+		if !BlsVerifyG1Active(active) {
+			t.Errorf("%v: crypto.bls_verify_g1 is not active at or above 0.21.0", active)
+		}
+	}
+}
+
+// The binary must announce the line its gates are written against, or the
+// floor can never rise to activate them.
+func TestRunningVersionCarriesTheBlsLine(t *testing.T) {
+	if got := RunningVersion(); !got.MeetsConsensusMin(V0_21_0) {
+		t.Fatalf("RunningVersion %v does not announce 0.21.0, so BlsVerifyG1Active can never activate", got)
+	}
+}

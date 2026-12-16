@@ -82,6 +82,16 @@ type ContractTest struct {
 	// TssKeyAllowlist is the contracts that may create a TSS key, as the node
 	// passes it from consensus 0.13.0 (KEY-SPAM-1). nil = unrestricted.
 	TssKeyAllowlist []string
+	// BlsVerifyG1 puts crypto.bls_verify_g1 in the host surface the contract
+	// links against, as the node does from consensus 0.21.0.
+	//
+	// DEFAULTS TO FALSE, unlike TryCatchActive, because this gate decides
+	// whether the module LOADS: a contract importing crypto.bls_verify_g1
+	// cannot be instantiated below 0.21.0, so a harness that offered the
+	// function by default would pass a contract that no network can run today.
+	// Leave it false to check a module still loads on the chain as it is, and
+	// set it true to exercise the function.
+	BlsVerifyG1 bool
 	// VaultRotationV2 makes TssGetKey append the BRK-2 check-signature flag as
 	// the node does from 0.8.0; KeyReshared adds the 0.11.0 fifth field (whether
 	// the key has been reshared since its keygen). Both default to false, the
@@ -386,6 +396,7 @@ func (ct *ContractTest) Call(tx stateEngine.TxVscCallContract) ContractTestCallR
 		contract_execution_context.WithIoWriteRcCost(ct.ioWriteRcCost()),
 		contract_execution_context.WithStateSizeBound(ct.StateSizeBound),
 		contract_execution_context.WithTssKeyAllowlistNested(ct.TssKeyAllowlistNested),
+		contract_execution_context.WithBlsVerifyG1(ct.BlsVerifyG1),
 	)
 	ctx := context.WithValue(
 		context.WithValue(context.Background(), wasm_context.WasmExecCtxKey, ctxValue),

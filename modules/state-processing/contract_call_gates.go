@@ -52,6 +52,9 @@ import (
 //     so the dry run refuses the module the chain refuses.
 //   - 0.19.0: a call and its nested calls share one instruction budget
 //     (TxComputeBudgetActive, row 4), so the dry run stops where the chain does.
+//   - 0.21.0: the host surface includes crypto.bls_verify_g1 (BlsVerifyG1Active),
+//     so the dry run links the module against the same imports the chain will
+//     and refuses to instantiate the one the chain refuses.
 //
 // A nil sconf (a state engine without a system config) leaves the two
 // config-dependent gates off and the allowlist nil, as before.
@@ -84,6 +87,7 @@ func ContractCallGatesFor(haveConf bool, cp params.ConsensusParams, tssKeyAllowl
 		contract_execution_context.WithTxComputeBudget(consensusversion.TxComputeBudgetActive(activeVersion)),
 		contract_execution_context.WithEphemCallPriced(consensusversion.EphemCallPricedActive(activeVersion)),
 		contract_execution_context.WithStrictSavingsIntentLimits(consensusversion.SavingsIntentLimitsStrictActive(activeVersion)),
+		contract_execution_context.WithBlsVerifyG1(consensusversion.BlsVerifyG1Active(activeVersion)),
 	}
 }
 
